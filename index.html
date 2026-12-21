@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Muted ASCII Video</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      width: 100%;
+      height: 100vh;
+      height: 100dvh;
+      margin: 0;
+      padding: 8px;
+      overflow: hidden;
+      background: #252725;
+      color: #b6b5ae;
+      font: 12px/1.4 system-ui, sans-serif;
+    }
+    main {
+      display: flex;
+      flex-direction: column;
+      width: min(100%, 720px);
+      height: 100%;
+      margin: 0 auto;
+    }
+    .frame {
+      display: grid;
+      flex: 1;
+      min-height: 0;
+      place-items: center;
+      overflow: hidden;
+    }
+    canvas { display: block; max-width: 100%; max-height: 100%; }
+    .controls { display: flex; flex: 0 0 42px; align-items: center; gap: 8px; }
+    button, input { accent-color: #8ca9a0; }
+    button {
+      padding: 5px 10px;
+      border: 1px solid #555a55;
+      border-radius: 5px;
+      background: #333633;
+      color: #c7cbc4;
+      cursor: pointer;
+    }
+    input[type="range"] { flex: 1; min-width: 40px; }
+    time { min-width: 72px; color: #aaa99f; font-variant-numeric: tabular-nums; }
+    .note { flex: 0 0 auto; margin: 0; color: #aaa99f; font-size: 11px; }
+  </style>
+</head>
+<body>
+<main>
+  <div class="frame"><canvas id="ascii" aria-label="Video rendered as ASCII characters"></canvas></div>
+  <div class="controls">
+    <button id="toggle" type="button">Play</button>
+    <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Seek video">
+    <time id="clock">0:00 / 0:00</time>
+  </div>
+  <p class="note">Original video colors · Silent · Mobile-fit</p>
+</main>
+<video id="source" playsinline preload="auto" style="display:none"></video>
+<script>
+(() => {
+  const VIDEO_SOURCE = "index_silent.mp4";
+  const COLUMNS = 90;
+  const FONT_SIZE = 8;
+  const FPS = 18;
+  const ZOOM = 1.15;
+  const RAMP = "@%#*+=-:.";
+  const BACKGROUND = "#252725";
+  const BACKGROUND_RGB = [37, 39, 37];
+
+  const video = document.getElementById("source");
+  const canvas = document.getElementById("ascii");
+  const ctx = canvas.getContext("2d", { alpha: false });
+  const sample = document.createElement("canvas");
+  const sampleCtx = sample.getContext("2d", { willReadFrequently: true });
+  const playButton = document.getElementById("toggle");
+  const seek = document.getElementById("seek");
+  const clock = document.getElementById("clock");
+  const cellWidth = FONT_SIZE * 0.62;
+  const cellHeight = FONT_SIZE * 1.2;
+  let rows = 0;
+  let lastFrame = 0;
+  let seeking = false;
+
+  video.src = VIDEO_SOURCE;
+  video.muted = true;
+  video.volume = 0;
+
+  function formatTime(seconds) {
+    if (!Number.isFinite(seconds)) return "0:00";
+    const mins = Math.floor(seconds / 60);
+    const secs = Math.floor(seconds % 60).toString().padStart(2, "0");
+    return `${mins}:${secs}`;
+  }
+
+  function drawFrame(now) {
+    requestAnimationFrame(drawFrame);
+    if (video.readyState < 2 || now - lastFrame < 1000 / FPS) return;
+    lastFrame = now;
+
+    const cropWidth = video.videoWidth / ZOOM;
+    const cropHeight = video.videoHeight / ZOOM;
+    const cropX = (video.videoWidth - cropWidth) / 2;
+    const cropY = (video.videoHeight - cropHeight) / 2;
+    sampleCtx.drawImage(
+      video,
+      cropX, cropY, cropWidth, cropHeight,
+      0, 0, COLUMNS, rows
+    );
+    const pixels = sampleCtx.getImageData(0, 0, COLUMNS, rows).data;
+    ctx.fillStyle = BACKGROUND;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.font = `${FONT_SIZE}px Menlo, Monaco, Consolas, monospace`;
+    ctx.textBaseline = "top";
+
+    let offset = 0;
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < COLUMNS; x++, offset += 4) {
+        const red = pixels[offset];
+        const green = pixels[offset + 1];
+        const blue = pixels[offset + 2];
+        const luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+        const index = Math.round((luminance / 255) * (RAMP.length - 1));
+        const character = RAMP[index];
+        const cellRed = Math.round(BACKGROUND_RGB[0] + (red - BACKGROUND_RGB[0]) * 0.68);
+        const cellGreen = Math.round(BACKGROUND_RGB[1] + (green - BACKGROUND_RGB[1]) * 0.68);
+        const cellBlue = Math.round(BACKGROUND_RGB[2] + (blue - BACKGROUND_RGB[2]) * 0.68);
+        ctx.fillStyle = `rgb(${cellRed} ${cellGreen} ${cellBlue})`;
+        ctx.fillRect(x * cellWidth, y * cellHeight, cellWidth, cellHeight);
+        const inkTarget = luminance > 132 ? 20 : 232;
+        const inkRed = Math.round(red * 0.48 + inkTarget * 0.52);
+        const inkGreen = Math.round(green * 0.48 + inkTarget * 0.52);
+        const inkBlue = Math.round(blue * 0.48 + inkTarget * 0.52);
+        ctx.fillStyle = `rgb(${inkRed} ${inkGreen} ${inkBlue})`;
+        ctx.fillText(character, x * cellWidth, y * cellHeight);
+      }
+    }
+
+    if (!seeking && Number.isFinite(video.duration) && video.duration > 0) {
+      seek.value = String(Math.round(video.currentTime / video.duration * 1000));
+    }
+    clock.textContent = `${formatTime(video.currentTime)} / ${formatTime(video.duration)}`;
+    playButton.textContent = video.paused ? "Play" : "Pause";
+  }
+
+  video.addEventListener("loadedmetadata", () => {
+    rows = Math.max(1, Math.round(
+      COLUMNS * video.videoHeight / video.videoWidth * cellWidth / cellHeight
+    ));
+    sample.width = COLUMNS;
+    sample.height = rows;
+    canvas.width = Math.ceil(COLUMNS * cellWidth);
+    canvas.height = Math.ceil(rows * cellHeight);
+    seek.max = "1000";
+    clock.textContent = `0:00 / ${formatTime(video.duration)}`;
+    requestAnimationFrame(drawFrame);
+  });
+
+  playButton.addEventListener("click", async () => {
+    if (video.paused) {
+      try {
+        await video.play();
+      } catch (error) {
+        clock.textContent = "Could not play video in this browser";
+        console.error(error);
+      }
+    } else {
+      video.pause();
+    }
+  });
+
+  seek.addEventListener("input", () => {
+    seeking = true;
+    if (Number.isFinite(video.duration) && video.duration > 0) {
+      video.currentTime = Number(seek.value) / 1000 * video.duration;
+    }
+  });
+  seek.addEventListener("change", () => { seeking = false; });
+  video.addEventListener("ended", () => { playButton.textContent = "Replay"; });
+})();
+</script>
+</body>
+</html>
